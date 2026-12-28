@@ -1,7 +1,7 @@
 """What a customer has bought before, and what things cost.
 
 - purchases(customer_id): every invoice line for the account (my sales + Company Data, no double counting)
-- condensed(customer_id): the same lines rolled up per product + size, with total quantity (Measurements tab)
+- condensed(customer_id): the same lines rolled up per product (item #), its sizes in a list, total quantity
 - previous_for(customer_id, form_key, blocks): earlier orders/invoices of the products on an order form
 - estimate_block(customer_id, form_key, block): rough price range from similar past items
 - tracking_totals(): conservative dollar estimate of orders put in today / this week / month / year
@@ -125,23 +125,42 @@ def purchases(customer_id, since=None):
 _SKIP = re.compile(r"fuel surcharge|freight|delivery charge|credit card|tariff|discount|retention|labor", re.I)
 
 
+def _size_key(desc):
+    """Same size however it was typed: '62-1/4" X 2"' and '62 1/4" x 2"' are one size."""
+    sz = parse_size(desc)
+    if sz:
+        return ("size", round(sz[0] * 16) / 16, round(sz[1] * 16) / 16), sz
+    plain = re.sub(r"\([^)]*\)", "", desc or "")           # '(110 slats at 5.19' each = ...)' is quantity, not size
+    return ("desc", re.sub(r"[^a-z0-9/.]+", " ", plain.lower()).strip()), None
+
+
+def _product_name(desc):
+    """'62-1/4" X 2" White Ribbed Vertical Slat (110 slats ...)' -> 'White Ribbed Vertical Slat'."""
+    d = _PAIR.sub("", desc or "", count=1)
+    d = re.sub(r"\([^)]*\)", "", d)
+    d = re.sub(r"^[\s,;:-]*(?:[xX×]\s*[\d/ -]+\"?\s*)?", "", d).strip(" ,;-")
+    return d if len(d) >= 4 else (desc or "")
+
+
 def condensed(customer_id, category=""):
-    """One line per product + ordered size: total quantity, how many orders, units/locations, last price."""
+    """One line per PRODUCT (same item # = same product), with every size it was ordered in listed once in
+    'sizes' (newest first): total quantity, how many orders, last price - so a long history isn't dozens of near-
+    identical lines that only differ by a slat length. Lines without an item # are grouped by description."""
     groups = {}
-    for r in purchases(customer_id):
+    for r in purchases(customer_id):                     # newest first
         if _SKIP.search(r["desc"]) or not (r["qty"] or 0):
             continue
         if category and r["category"] != category:
             continue
         base = _clean(r["desc"])
-        key = (r["category"], base.lower(), r["item_no"])
+        item = (r["item_no"] or "").strip()
+        key = (r["category"], item) if item else (r["category"], "", base.lower())
         g = groups.get(key)
         if not g:
-            size = parse_size(base)
-            g = groups[key] = {"category": r["category"], "desc": base, "item_no": r["item_no"],
-                               "stock_desc": r["stock_desc"], "width": size[0] if size else None,
-                               "height": size[1] if size else None, "qty": 0, "orders": set(), "notes": [],
-                               "first": r["date"], "last": r["date"], "last_price": r["price"], "invoices": []}
+            g = groups[key] = {"category": r["category"], "desc": base, "item_no": item, "stock_desc": r["stock_desc"],
+                               "width": None, "height": None, "qty": 0, "orders": set(), "notes": [],
+                               "first": r["date"], "last": r["date"], "last_price": r["price"], "invoices": [],
+                               "_sizes": {}}
         g["qty"] += r["qty"] or 0
         g["orders"].add(r["invoice"])
         n = _note(r["desc"])
@@ -151,11 +170,27 @@ def condensed(customer_id, category=""):
             g["first"] = r["date"]
         if r["invoice"] not in g["invoices"]:
             g["invoices"].append(r["invoice"])
+        sk, sz = _size_key(base)
+        v = g["_sizes"].get(sk)
+        if not v:                                        # first seen = newest: its wording and price are the ones to reuse
+            v = g["_sizes"][sk] = {"desc": base, "width": sz[0] if sz else None, "height": sz[1] if sz else None,
+                                   "label": f"{fmt_in(sz[0])} x {fmt_in(sz[1])}" if sz else base,
+                                   "qty": 0, "orders": set(), "last": r["date"], "last_price": r["price"],
+                                   "invoice": r["invoice"]}
+        v["qty"] += r["qty"] or 0
+        v["orders"].add(r["invoice"])
     rows = []
     for g in groups.values():
         if g["qty"] <= 0:
             continue
+        sizes = [dict(v, orders=len(v["orders"])) for v in g.pop("_sizes").values() if v["qty"] > 0]
+        if not sizes:
+            continue
+        g["sizes"] = sizes
         g["orders"] = len(g["orders"])
+        top = sizes[0]
+        g["width"], g["height"], g["last_price"] = top["width"], top["height"], top["last_price"]
+        g["desc"] = top["desc"] if len(sizes) == 1 else _product_name(top["desc"])
         rows.append(g)
     rows.sort(key=lambda g: (g["category"], -(g["qty"] or 0), g["desc"]))
     return rows

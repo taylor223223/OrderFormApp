@@ -345,3 +345,12 @@ select.pinsel.on{background:#fff3e0;border-color:#e8a33d;color:#8a4b00}
 .blk .ovr{margin:4px 10px 8px} .blk .ovr summary{cursor:pointer;color:var(--muted)}
 .blk .ovr.on summary{color:#b45309;font-weight:600}
 [hidden]{display:none!important}
+
+/* Products tab: one row per product, sizes as tap-to-pick buttons with their own quantity */
+.szchips{display:flex;flex-wrap:wrap;gap:6px}
+.szchip{display:inline-flex;align-items:center;gap:6px;border:1.5px solid #ecd8c4;background:#fffaf4;border-radius:16px;padding:4px 10px;font-size:13px;font-weight:600}
+.szchip label{display:inline-flex;align-items:center;gap:4px;margin:0;cursor:pointer;white-space:nowrap}
+.szchip label input{position:absolute;opacity:0;pointer-events:none}
+.szchip em{font-style:normal;font-weight:400;color:#8a6f58;font-size:11px}
+.szchip .roQty{display:none;width:46px;padding:2px 4px;font-size:12px}
+.szchip.on{background:#ffedd5;border-color:#fb923c;color:#7c2d12}.szchip.on .roQty{display:inline-block}
